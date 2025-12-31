@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ポモドーロタイマー</title>
+
+  <!-- ✅ あなたのAdSenseタグ（headに置く） -->
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8997874792161168"
+     crossorigin="anonymous"></script>
+
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; }
+    .wrap { max-width: 560px; margin: 0 auto; }
+    .card { border: 1px solid #ddd; border-radius: 16px; padding: 20px; }
+    .title { font-size: 20px; font-weight: 700; margin-bottom: 12px; }
+    .mode { font-size: 14px; color: #555; margin-bottom: 8px; }
+    .time { font-size: 72px; font-weight: 800; letter-spacing: 1px; margin: 8px 0 10px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      padding: 12px 14px; border-radius: 12px; border: 1px solid #ccc;
+      background: #fff; cursor: pointer; font-size: 14px;
+    }
+    button.primary { border-color: #333; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .msg { margin-top: 14px; font-size: 14px; color: #333; min-height: 20px; }
+    .small { font-size: 12px; color: #666; margin-top: 10px; line-height: 1.5; }
+
+    /* ===== 広告モーダル ===== */
+    .modal-backdrop {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.55);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px;
+      z-index: 9999;
+    }
+    .modal {
+      width: min(680px, 100%);
+      background: #fff;
+      border-radius: 16px;
+      border: 1px solid #ddd;
+      padding: 14px;
+    }
+    .modal-header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 10px;
+    }
+    .modal-title { font-weight: 800; }
+    .modal-close {
+      border: 1px solid #ccc;
+      border-radius: 12px;
+      padding: 8px 10px;
+      background: #fff;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .modal-body { padding-top: 6px; }
+    .ad-wrap { min-height: 90px; }
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="title">🍅 ポモドーロタイマー（Stopまで無限ループ）</div>
+      <div class="mode" id="modeText">停止中</div>
+      <div class="time" id="timeText">25:00</div>
+
+      <div class="row" style="margin-bottom: 10px;">
+        <button class="primary" id="startBtn">Start</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+
+      <div class="row">
+        <button id="workBtn">作業 25分</button>
+        <button id="breakBtn">休憩 5分</button>
+      </div>
+
+      <div class="msg" id="msg"></div>
+      <div class="small">
+        ✅ 0になったら「作業↔休憩」を自動切替して継続します（Stopで止まる）<br>
+        ✅ Stopを押した時だけ広告モーダルを表示します
+      </div>
+    </div>
+  </div>
+
+  <!-- ✅ Stop時に表示する広告モーダル -->
+  <div class="modal-backdrop" id="adModalBackdrop" role="dialog" aria-modal="true" aria-label="広告">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">お疲れさまでした！</div>
+        <button class="modal-close" id="adModalCloseBtn">閉じる</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="ad-wrap">
+          <!-- ✅ あなたの広告ユニット（モーダル内に置く） -->
+          <ins class="adsbygoogle"
+               style="display:block"
+               data-ad-client="ca-pub-8997874792161168"
+               data-ad-slot="7283065317"
+               data-ad-format="auto"
+               data-full-width-responsive="true"></ins>
+        </div>
+        <div class="small" style="margin-top:10px;">※ 広告はStop時のみ表示されます。</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ===== 固定設定 =====
+    const WORK_SEC  = 25 * 60; // 1500
+    const BREAK_SEC =  5 * 60; // 300
+
+    // ===== 状態 =====
+    let mode = "work";       // "work" or "break"
+    let remainingSec = WORK_SEC;
+    let timerId = null;      // setIntervalのID
+    let running = false;
+
+    // 広告push多重実行防止（重要）
+    let adPushedOnce = false;
+
+    // ===== DOM =====
+    const modeText = document.getElementById("modeText");
+    const timeText = document.getElementById("timeText");
+    const msg = document.getElementById("msg");
+
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn  = document.getElementById("stopBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const workBtn  = document.getElementById("workBtn");
+    const breakBtn = document.getElementById("breakBtn");
+
+    // 広告モーダルDOM
+    const adModalBackdrop = document.getElementById("adModalBackdrop");
+    const adModalCloseBtn = document.getElementById("adModalCloseBtn");
+
+    // ===== 表示 =====
+    function pad2(n) { return String(n).padStart(2, "0"); }
+    function formatMMSS(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${pad2(m)}:${pad2(s)}`;
+    }
+    function setMessage(text) { msg.textContent = text || ""; }
+
+    function updateUI() {
+      timeText.textContent = formatMMSS(remainingSec);
+      modeText.textContent = running ? ((mode === "work") ? "作業中" : "休憩中") : "停止中";
+      startBtn.disabled = running;
+      stopBtn.disabled  = !running;
+    }
+
+    // ===== 音 =====
+    function beep() {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioContext();
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.value = 880;
+        g.gain.value = 0.04;
+        o.connect(g);
+        g.connect(ctx.destination);
+        o.start();
+        setTimeout(() => { o.stop(); ctx.close(); }, 220);
+      } catch (e) {}
+    }
+
+    // ===== 広告モーダル制御 =====
+    function showAdModal() {
+      adModalBackdrop.style.display = "flex";
+
+      // 初回だけpush（多重pushはエラーになりやすい）
+      if (!adPushedOnce) {
+        try {
+          (adsbygoogle = window.adsbygoogle || []).push({});
+          adPushedOnce = true;
+        } catch (e) {
+          // 失敗してもアプリ自体は動かす
+        }
+      }
+    }
+
+    function hideAdModal() {
+      adModalBackdrop.style.display = "none";
+    }
+
+    // 背景クリックで閉じる（任意）
+    adModalBackdrop.addEventListener("click", (e) => {
+      if (e.target === adModalBackdrop) hideAdModal();
+    });
+    adModalCloseBtn.addEventListener("click", hideAdModal);
+
+    // ESCで閉じる
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && adModalBackdrop.style.display === "flex") hideAdModal();
+    });
+
+    // ===== タイマー制御 =====
+    function clearTimer() {
+      if (timerId !== null) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+    }
+
+    function stopTimer() {
+      clearTimer();
+      running = false;
+      updateUI();
+      document.title = "ポモドーロタイマー";
+
+      // ✅ Stopを押した時だけ広告表示
+      showAdModal();
+    }
+
+    function nextMode() {
+      mode = (mode === "work") ? "break" : "work";
+      remainingSec = (mode === "work") ? WORK_SEC : BREAK_SEC;
+    }
+
+    function onZero() {
+      // 0になったら「切替→継続」（Stopが押されるまで無限ループ）
+      beep();
+      const was = (mode === "work") ? "作業" : "休憩";
+      nextMode();
+      const now = (mode === "work") ? "作業" : "休憩";
+      setMessage(`⏰ ${was}終了！ → ${now}を開始します`);
+      document.title = `⏰ ${now}開始 - ポモドーロ`;
+      updateUI();
+    }
+
+    function startTimer() {
+      if (running) return;
+      setMessage("");
+      document.title = "ポモドーロタイマー";
+      running = true;
+      updateUI();
+
+      clearTimer();
+      timerId = setInterval(() => {
+        remainingSec -= 1;
+        if (remainingSec <= 0) {
+          remainingSec = 0;
+          updateUI();
+          onZero();
+          return;
+        }
+        updateUI();
+      }, 1000);
+    }
+
+    // ===== モード切替（手動）=====
+    function setMode(newMode) {
+      mode = newMode;
+      remainingSec = (mode === "work") ? WORK_SEC : BREAK_SEC;
+      setMessage("");
+      document.title = "ポモドーロタイマー";
+      // 手動切替は安全のため停止
+      clearTimer();
+      running = false;
+      updateUI();
+    }
+
+    function reset() {
+      setMessage("");
+      remainingSec = (mode === "work") ? WORK_SEC : BREAK_SEC;
+      clearTimer();
+      running = false;
+      updateUI();
+      document.title = "ポモドーロタイマー";
+      // Resetでは広告は出さない（出したいならここでshowAdModal()）
+    }
+
+    // ===== イベント =====
+    startBtn.addEventListener("click", startTimer);
+    stopBtn.addEventListener("click", stopTimer);
+    resetBtn.addEventListener("click", reset);
+    workBtn.addEventListener("click", () => setMode("work"));
+    breakBtn.addEventListener("click", () => setMode("break"));
+
+    updateUI();
+  </script>
+</body>
+</html>
